@@ -1,0 +1,6 @@
+{
+  "name": "Donglaier Intelligent Technology",
+  "description": "Industrial automation connectivity solutions — Bus Signal Acquisition, Remote I/O, Valve Islands, and Electrical Connectivity by Donglaier Intelligent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

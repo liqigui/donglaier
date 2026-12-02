@@ -1,0 +1,16 @@
+services:
+  donglaier-web:
+    build: .
+    container_name: donglaier-international
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - ADMIN_PASSCODE=${ADMIN_PASSCODE:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+    volumes:
+      # Persist SQLite database and crawled/uploaded local images & PDFs
+      - ./data:/app/data
+      - ./uploads:/app/uploads
