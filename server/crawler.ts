@@ -350,6 +350,164 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
   const uniqueList = Array.from(uniqueProductsMap.values());
   console.log(`[crawler] Unique products queued: ${uniqueList.length}`);
 
+  // 2.5 Fetch & Save Industries and News immediately so homepage is 100% populated within seconds
+  const indPayload = await fetchNuxtPage('/industries');
+  const indLists = indPayload?.data?.['industry-data']?.data?.lists || [];
+  const upsertIndustry = db.prepare(`
+    INSERT INTO industries (
+      source_id, slug, name_en, name_zh, name_de, name_ja,
+      summary_en, summary_zh, summary_de, summary_ja,
+      description_en, description_zh, description_de, description_ja,
+      image_local, thumb_local, icon_local, recommended_skus_json, sort_order
+    ) VALUES (
+      @source_id, @slug, @name_en, @name_zh, @name_de, @name_ja,
+      @summary_en, @summary_zh, @summary_de, @summary_ja,
+      @description_en, @description_zh, @description_de, @description_ja,
+      @image_local, @thumb_local, @icon_local, @recommended_skus_json, @sort_order
+    )
+    ON CONFLICT(slug) DO UPDATE SET
+      name_en = excluded.name_en,
+      name_zh = excluded.name_zh,
+      name_de = excluded.name_de,
+      name_ja = excluded.name_ja,
+      summary_en = excluded.summary_en,
+      summary_zh = excluded.summary_zh,
+      summary_de = excluded.summary_de,
+      summary_ja = excluded.summary_ja,
+      description_en = excluded.description_en,
+      description_zh = excluded.description_zh,
+      description_de = excluded.description_de,
+      description_ja = excluded.description_ja,
+      image_local = COALESCE(NULLIF(excluded.image_local, ''), industries.image_local),
+      thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), industries.thumb_local),
+      icon_local = COALESCE(NULLIF(excluded.icon_local, ''), industries.icon_local),
+      sort_order = excluded.sort_order
+  `);
+
+  let industriesCount = 0;
+  for (let idx = 0; idx < indLists.length; idx++) {
+    const ind = indLists[idx];
+    const slug = String(ind.catdir || slugFromUrl(ind.url, `ind-${ind.id}`));
+    const nameTr = translateText(String(ind.catname || ''));
+    const zhDesc = String(ind.description || '').replace(/\*\*/g, '').trim();
+    const descTr = translateIndustryDescription(slug, nameTr, zhDesc);
+    const imgLocal = await downloadAssetLocally(ind.image, 'image', stats);
+    const iconLocal = await downloadAssetLocally(ind.icon, 'image', stats);
+    const homeSol = (homeData?.solution?.content || []).find((s: any) =>
+      String(s.title || '').includes(nameTr.zh.slice(0, 2))
+    );
+    const thumbLocal = (await downloadAssetLocally(homeSol?.thumb, 'image', stats)) || imgLocal;
+
+    upsertIndustry.run({
+      source_id: Number(ind.id),
+      slug,
+      name_en: nameTr.en,
+      name_zh: nameTr.zh,
+      name_de: nameTr.de,
+      name_ja: nameTr.ja,
+      summary_en: descTr.en.slice(0, 140),
+      summary_zh: descTr.zh.slice(0, 100),
+      summary_de: descTr.de.slice(0, 140),
+      summary_ja: descTr.ja.slice(0, 100),
+      description_en: descTr.en,
+      description_zh: descTr.zh,
+      description_de: descTr.de,
+      description_ja: descTr.ja,
+      image_local: imgLocal,
+      thumb_local: thumbLocal,
+      icon_local: iconLocal,
+      recommended_skus_json: JSON.stringify(['K00-1600', 'EIK00']),
+      sort_order: idx + 1,
+    });
+    industriesCount++;
+  }
+
+  const newsPayload = await fetchNuxtPage('/news');
+  const newsData = newsPayload?.data?.['news-lists-']?.data || {};
+  const rawNewsList: any[] = [
+    ...(Array.isArray(newsData.top) ? newsData.top : []),
+    ...(Array.isArray(newsData.list?.data) ? newsData.list.data : []),
+    ...(Array.isArray(homeData?.news?.imgContent) ? homeData.news.imgContent : []),
+    ...(Array.isArray(homeData?.news?.noImgContent) ? homeData.news.noImgContent : []),
+  ];
+  const uniqueNewsMap = new Map<string, any>();
+  for (const n of rawNewsList) {
+    if (n?.url) uniqueNewsMap.set(n.url, n);
+  }
+  const upsertNews = db.prepare(`
+    INSERT INTO news (
+      source_id, slug, category_en, category_zh, category_de, category_ja,
+      title_en, title_zh, title_de, title_ja,
+      summary_en, summary_zh, summary_de, summary_ja,
+      content_en, content_zh, content_de, content_ja,
+      thumb_local, publish_date
+    ) VALUES (
+      @source_id, @slug, @category_en, @category_zh, @category_de, @category_ja,
+      @title_en, @title_zh, @title_de, @title_ja,
+      @summary_en, @summary_zh, @summary_de, @summary_ja,
+      @content_en, @content_zh, @content_de, @content_ja,
+      @thumb_local, @publish_date
+    )
+    ON CONFLICT(slug) DO UPDATE SET
+      title_en = excluded.title_en,
+      title_zh = excluded.title_zh,
+      title_de = excluded.title_de,
+      title_ja = excluded.title_ja,
+      summary_en = excluded.summary_en,
+      summary_zh = excluded.summary_zh,
+      summary_de = excluded.summary_de,
+      summary_ja = excluded.summary_ja,
+      content_en = excluded.content_en,
+      content_zh = excluded.content_zh,
+      content_de = excluded.content_de,
+      content_ja = excluded.content_ja,
+      thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), news.thumb_local),
+      publish_date = excluded.publish_date
+  `);
+  let newsCount = 0;
+  for (const n of uniqueNewsMap.values()) {
+    const slug = slugFromUrl(n.url, `news-${n.id}`);
+    let detailContent = '';
+    let detailThumb = n.thumb || '';
+    try {
+      const nDet = await fetchNuxtPage(n.url);
+      const detObj = Object.entries(nDet?.data || {}).find(([k]) => k.includes('news-detail') || k.includes('detail'))?.[1] as any;
+      if (detObj?.data) {
+        detailContent = stripHtmlTags(detObj.data.content || detObj.data.description || '');
+        detailThumb = detObj.data.thumb || detailThumb;
+      }
+    } catch {
+      // ignore
+    }
+    const catTr = translateText(String(n.catname || '公司动态'));
+    const tr = translateNewsItem(String(n.title || ''), String(n.description || ''), detailContent);
+    const thumbLocal = await downloadAssetLocally(detailThumb, 'image', stats);
+    const rawDate = String(n.publish_time || '').replace(/年|月/g, '-').replace(/日/g, '').trim() || '2026-09-29';
+    upsertNews.run({
+      source_id: Number(n.id || newsCount + 1),
+      slug,
+      category_en: catTr.en,
+      category_zh: catTr.zh,
+      category_de: catTr.de,
+      category_ja: catTr.ja,
+      title_en: tr.title.en,
+      title_zh: tr.title.zh,
+      title_de: tr.title.de,
+      title_ja: tr.title.ja,
+      summary_en: tr.summary.en,
+      summary_zh: tr.summary.zh,
+      summary_de: tr.summary.de,
+      summary_ja: tr.summary.ja,
+      content_en: tr.content.en,
+      content_zh: tr.content.zh,
+      content_de: tr.content.de,
+      content_ja: tr.content.ja,
+      thumb_local: thumbLocal,
+      publish_date: rawDate,
+    });
+    newsCount++;
+  }
+
   const upsertProduct = db.prepare(`
     INSERT INTO products (
       source_id, slug, sku, category_id, category_slug,
@@ -399,8 +557,8 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
   let attachmentCount = 0;
   const seenAttachmentFiles = new Set<string>();
 
-  // Process product details in batches of 12
-  const BATCH_SIZE = 12;
+  // Process product details in batches of 16
+  const BATCH_SIZE = 16;
   for (let i = 0; i < uniqueList.length; i += BATCH_SIZE) {
     const batch = uniqueList.slice(i, i + BATCH_SIZE);
     await Promise.all(
@@ -607,179 +765,6 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
     );
   }
 
-  // 3. Fetch Industries
-  const indPayload = await fetchNuxtPage('/industries');
-  const indLists = indPayload?.data?.['industry-data']?.data?.lists || [];
-  const upsertIndustry = db.prepare(`
-    INSERT INTO industries (
-      source_id, slug, name_en, name_zh, name_de, name_ja,
-      summary_en, summary_zh, summary_de, summary_ja,
-      description_en, description_zh, description_de, description_ja,
-      image_local, thumb_local, icon_local, recommended_skus_json, sort_order
-    ) VALUES (
-      @source_id, @slug, @name_en, @name_zh, @name_de, @name_ja,
-      @summary_en, @summary_zh, @summary_de, @summary_ja,
-      @description_en, @description_zh, @description_de, @description_ja,
-      @image_local, @thumb_local, @icon_local, @recommended_skus_json, @sort_order
-    )
-    ON CONFLICT(slug) DO UPDATE SET
-      name_en = excluded.name_en,
-      name_zh = excluded.name_zh,
-      name_de = excluded.name_de,
-      name_ja = excluded.name_ja,
-      summary_en = excluded.summary_en,
-      summary_zh = excluded.summary_zh,
-      summary_de = excluded.summary_de,
-      summary_ja = excluded.summary_ja,
-      description_en = excluded.description_en,
-      description_zh = excluded.description_zh,
-      description_de = excluded.description_de,
-      description_ja = excluded.description_ja,
-      image_local = COALESCE(NULLIF(excluded.image_local, ''), industries.image_local),
-      thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), industries.thumb_local),
-      icon_local = COALESCE(NULLIF(excluded.icon_local, ''), industries.icon_local),
-      sort_order = excluded.sort_order
-  `);
-
-  let industriesCount = 0;
-  for (let idx = 0; idx < indLists.length; idx++) {
-    const ind = indLists[idx];
-    const slug = String(ind.catdir || slugFromUrl(ind.url, `ind-${ind.id}`));
-    const nameTr = translateText(String(ind.catname || ''));
-    const zhDesc = String(ind.description || '').replace(/\*\*/g, '').trim();
-    const descTr = translateIndustryDescription(slug, nameTr, zhDesc);
-
-    const imgLocal = await downloadAssetLocally(ind.image, 'image', stats);
-    const iconLocal = await downloadAssetLocally(ind.icon, 'image', stats);
-
-    // Match home solution thumb if available
-    const homeSol = (homeData?.solution?.content || []).find((s: any) =>
-      String(s.title || '').includes(nameTr.zh.slice(0, 2))
-    );
-    const thumbLocal = (await downloadAssetLocally(homeSol?.thumb, 'image', stats)) || imgLocal;
-
-    upsertIndustry.run({
-      source_id: Number(ind.id),
-      slug,
-      name_en: nameTr.en,
-      name_zh: nameTr.zh,
-      name_de: nameTr.de,
-      name_ja: nameTr.ja,
-      summary_en: descTr.en.slice(0, 140),
-      summary_zh: descTr.zh.slice(0, 100),
-      summary_de: descTr.de.slice(0, 140),
-      summary_ja: descTr.ja.slice(0, 100),
-      description_en: descTr.en,
-      description_zh: descTr.zh,
-      description_de: descTr.de,
-      description_ja: descTr.ja,
-      image_local: imgLocal,
-      thumb_local: thumbLocal,
-      icon_local: iconLocal,
-      recommended_skus_json: JSON.stringify(['K00-1600', 'EIK00']),
-      sort_order: idx + 1,
-    });
-    industriesCount++;
-  }
-
-  // 4. Fetch News
-  const newsPayload = await fetchNuxtPage('/news');
-  const newsData = newsPayload?.data?.['news-lists-']?.data || {};
-  const rawNewsList: any[] = [
-    ...(Array.isArray(newsData.top) ? newsData.top : []),
-    ...(Array.isArray(newsData.list?.data) ? newsData.list.data : []),
-    ...(Array.isArray(homeData?.news?.imgContent) ? homeData.news.imgContent : []),
-    ...(Array.isArray(homeData?.news?.noImgContent) ? homeData.news.noImgContent : []),
-  ];
-
-  const uniqueNewsMap = new Map<string, any>();
-  for (const n of rawNewsList) {
-    if (n?.url) uniqueNewsMap.set(n.url, n);
-  }
-
-  const upsertNews = db.prepare(`
-    INSERT INTO news (
-      source_id, slug, category_en, category_zh, category_de, category_ja,
-      title_en, title_zh, title_de, title_ja,
-      summary_en, summary_zh, summary_de, summary_ja,
-      content_en, content_zh, content_de, content_ja,
-      thumb_local, publish_date
-    ) VALUES (
-      @source_id, @slug, @category_en, @category_zh, @category_de, @category_ja,
-      @title_en, @title_zh, @title_de, @title_ja,
-      @summary_en, @summary_zh, @summary_de, @summary_ja,
-      @content_en, @content_zh, @content_de, @content_ja,
-      @thumb_local, @publish_date
-    )
-    ON CONFLICT(slug) DO UPDATE SET
-      title_en = excluded.title_en,
-      title_zh = excluded.title_zh,
-      title_de = excluded.title_de,
-      title_ja = excluded.title_ja,
-      summary_en = excluded.summary_en,
-      summary_zh = excluded.summary_zh,
-      summary_de = excluded.summary_de,
-      summary_ja = excluded.summary_ja,
-      content_en = excluded.content_en,
-      content_zh = excluded.content_zh,
-      content_de = excluded.content_de,
-      content_ja = excluded.content_ja,
-      thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), news.thumb_local),
-      publish_date = excluded.publish_date
-  `);
-
-  let newsCount = 0;
-  for (const n of uniqueNewsMap.values()) {
-    const slug = slugFromUrl(n.url, `news-${n.id}`);
-    let detailContent = '';
-    let detailThumb = n.thumb || '';
-    try {
-      const nDet = await fetchNuxtPage(n.url);
-      const detObj = Object.entries(nDet?.data || {}).find(([k]) => k.includes('news-detail') || k.includes('detail'))?.[1] as any;
-      if (detObj?.data) {
-        detailContent = stripHtmlTags(detObj.data.content || detObj.data.description || '');
-        detailThumb = detObj.data.thumb || detailThumb;
-      }
-    } catch {
-      // use listing fields
-    }
-    const catTr = translateText(String(n.catname || '公司动态'));
-    const tr = translateNewsItem(String(n.title || ''), String(n.description || ''), detailContent);
-    const thumbLocal = await downloadAssetLocally(detailThumb, 'image', stats);
-    const rawDate = String(n.publish_time || '').replace(/年|月/g, '-').replace(/日/g, '').trim() || '2026-09-29';
-
-    upsertNews.run({
-      source_id: Number(n.id || newsCount + 1),
-      slug,
-      category_en: catTr.en,
-      category_zh: catTr.zh,
-      category_de: catTr.de,
-      category_ja: catTr.ja,
-      title_en: tr.title.en,
-      title_zh: tr.title.zh,
-      title_de: tr.title.de,
-      title_ja: tr.title.ja,
-      summary_en: tr.summary.en,
-      summary_zh: tr.summary.zh,
-      summary_de: tr.summary.de,
-      summary_ja: tr.summary.ja,
-      content_en: tr.content.en,
-      content_zh: tr.content.zh,
-      content_de: tr.content.de,
-      content_ja: tr.content.ja,
-      thumb_local: thumbLocal,
-      publish_date: rawDate,
-    });
-    newsCount++;
-  }
-
-  // Replace partners cleanly
-  db.prepare('DELETE FROM partners').run();
-  const insertPartner = db.prepare('INSERT INTO partners (name, tier, logo_local, sort_order) VALUES (?, ?, ?, ?)');
-  for (const p of partnersList) {
-    insertPartner.run(p.name, p.tier, p.logo_local, p.sort_order);
-  }
-
   // Save site settings & stats
   const finishedAt = new Date().toISOString();
   const summary: CrawlSummary = {
@@ -796,70 +781,7 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
     errors: stats.errors,
   };
 
-  const upsertSetting = db.prepare(`
-    INSERT INTO site_settings (key, value_json) VALUES (?, ?)
-    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
-  `);
-
-  upsertSetting.run(
-    'brand',
-    JSON.stringify({
-      logoLocal,
-      shortName: 'DONGLAIER',
-      fullName: {
-        en: 'Donglaier Intelligent Technology',
-        zh: '深圳市东莱尔智能科技有限公司',
-        de: 'Donglaier Intelligent Technology',
-        ja: 'Donglaier Intelligent Technology',
-      },
-      mission: {
-        en: 'Simplifying Smart Manufacturing with Deterministic Connectivity',
-        zh: '践行“让智造更简单”的使命，专注工业自动化系统联接解决方案',
-        de: 'Intelligente Fertigung vereinfachen durch deterministische Verbindungstechnik',
-        ja: '確かな接続技術でスマートマニュファクチャリングをよりシンプルに',
-      },
-    })
-  );
-
-  upsertSetting.run(
-    'contact',
-    JSON.stringify({
-      address: {
-        en: '6F, Building B, Edmonto Industrial Park, Keyu 9th Rd, Guangming District, Shenzhen, China',
-        zh: '深圳市光明新区公明科裕九路南侧田园路东侧埃迪蒙托工业园B栋6楼',
-        de: '6. OG, Geb. B, Edmonto Industriepark, Guangming, Shenzhen, China',
-        ja: '中国深圳市光明新区公明科裕九路エドモント工業園B棟6階',
-      },
-      phone: '+86 0755-2936 9330',
-      email: 'yfdtzc@163.com',
-      globalEmail: 'sales@donglaier-automation.com',
-    })
-  );
-
-  upsertSetting.run(
-    'metrics',
-    JSON.stringify({
-      companyStrength: [
-        { value: '14+', label: { en: 'Years in Industrial Connectivity', zh: '专注工业自动化联接领域（年）', de: 'Jahre Industrieerfahrung', ja: '産業用接続分野での実績（年）' } },
-        { value: '30+', label: { en: 'Field Application Deployments', zh: '客户现场应用案例（万+）', de: 'Feldanwendungen weltweit', ja: '現場導入実績' } },
-        { value: '5,000+', label: { en: 'Product Certifications & SKUs', zh: '产品资质与认证', de: 'Zertifizierungen & Varianten', ja: '製品認証・資格数' } },
-        { value: '10,000+ m²', label: { en: 'Manufacturing Facility Area', zh: '生产制造基地面积', de: 'Produktionsfläche', ja: '生産製造拠点面積' } },
-      ],
-      rdStrength: [
-        { value: '200+', label: { en: 'R&D Engineers', zh: '研发工程师', de: 'F&E-Ingenieure', ja: '研究開発エンジニア' } },
-        { value: '50+', label: { en: 'Invention Patents', zh: '发明专利', de: 'Erfindungspatente', ja: '発明特許' } },
-        { value: '30+', label: { en: 'University Research Partners', zh: '合作高校院所', de: 'Hochschulkooperationen', ja: '提携大学・研究機関' } },
-        { value: '10+', label: { en: 'EMC & Reliability Labs', zh: '研发实验室', de: 'F&E-Prüflabore', ja: '研究開発試験ラボ' } },
-      ],
-    })
-  );
-
-  upsertSetting.run('last_crawl', JSON.stringify(summary));
-  try {
-    db.pragma('wal_checkpoint(TRUNCATE)');
-  } catch {
-    // ignore if busy
-  }
+  upsertSettingEarly.run('last_crawl', JSON.stringify(summary));
 
   return summary;
 }
