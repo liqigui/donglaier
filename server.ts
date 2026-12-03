@@ -7,6 +7,7 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { runCrawlSync } from './server/crawler.ts';
 import { db, UPLOADS_FILES_DIR, UPLOADS_IMAGES_DIR, UPLOADS_ROOT } from './server/db.ts';
+import { exportSeedSnapshot, importSeedSnapshotIfEmpty } from './server/seed.ts';
 import { translateText } from './server/translator.ts';
 
 dotenv.config();
@@ -509,6 +510,7 @@ app.post('/api/admin/products', requireAdmin, (req, res) => {
     );
   }
 
+  exportSeedSnapshot();
   res.status(201).json({ id: info.lastInsertRowid, slug });
 });
 
@@ -548,11 +550,13 @@ app.put('/api/admin/products/:id', requireAdmin, (req, res) => {
     body.is_featured !== undefined ? (body.is_featured ? 1 : 0) : existing.is_featured,
     id
   );
+  exportSeedSnapshot();
   res.json({ ok: true });
 });
 
 app.delete('/api/admin/products/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM products WHERE id = ?').run(Number(req.params.id));
+  exportSeedSnapshot();
   res.json({ ok: true });
 });
 
@@ -595,11 +599,13 @@ app.post('/api/admin/news', requireAdmin, (req, res) => {
       String(b.thumb_local || ''),
       String(b.publish_date || new Date().toISOString().slice(0, 10))
     );
+  exportSeedSnapshot();
   res.status(201).json({ id: info.lastInsertRowid, slug });
 });
 
 app.delete('/api/admin/news/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM news WHERE id = ?').run(Number(req.params.id));
+  exportSeedSnapshot();
   res.json({ ok: true });
 });
 
@@ -646,14 +652,26 @@ async function startServer() {
     });
   }
 
+  // Restore from GitHub-tracked JSON seed if SQLite is empty
+  const importedFromSeed = importSeedSnapshotIfEmpty();
+  if (importedFromSeed) {
+    console.log('Restored catalog from server/seed-data.json into SQLite.');
+  }
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Donglaier server listening on http://0.0.0.0:${PORT}`);
-    // Auto-crawl if database has no products yet
+    // Auto-crawl if database is still empty or local uploads folder has no images yet
     const row = db.prepare('SELECT COUNT(*) as c FROM products').get() as { c: number };
-    if (row.c === 0) {
-      console.log('Database empty — running initial crawl sync in background...');
-      runCrawlSync()
-        .then((s) => console.log('Initial crawl complete:', s.productsCount, 'products'))
+    const hasLocalImages = fs.existsSync(UPLOADS_IMAGES_DIR) && fs.readdirSync(UPLOADS_IMAGES_DIR).length > 0;
+    if (row.c === 0 || !hasLocalImages) {
+      const preserveExistingText = row.c > 0;
+      console.log(
+        preserveExistingText
+          ? 'Local uploads missing — hydrating image and datasheet files in background...'
+          : 'Database empty — running initial crawl sync in background...'
+      );
+      runCrawlSync({ preserveExistingText })
+        .then((s) => console.log('Sync complete:', s.productsCount, 'products,', s.assetsDownloaded, 'downloaded'))
         .catch((e) => console.error('Initial crawl error:', e));
     }
   });

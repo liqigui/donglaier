@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { db, UPLOADS_FILES_DIR, UPLOADS_IMAGES_DIR } from './db.ts';
+import { exportSeedSnapshot } from './seed.ts';
 import {
   translateIndustryDescription,
   translateNewsItem,
@@ -174,7 +175,8 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
-export async function runCrawlSync(): Promise<CrawlSummary> {
+export async function runCrawlSync(options?: { preserveExistingText?: boolean }): Promise<CrawlSummary> {
+  const preserveExistingText = Boolean(options?.preserveExistingText);
   const startedAt = new Date().toISOString();
   const stats = { downloaded: 0, cached: 0, errors: [] as string[] };
 
@@ -286,19 +288,24 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
     }
   }
 
-  const upsertCategory = db.prepare(`
-    INSERT INTO categories (source_id, parent_id, slug, name_en, name_zh, name_de, name_ja, system_group, icon_local, sort_order)
-    VALUES (@source_id, @parent_id, @slug, @name_en, @name_zh, @name_de, @name_ja, @system_group, @icon_local, @sort_order)
-    ON CONFLICT(slug) DO UPDATE SET
-      source_id = excluded.source_id,
-      name_en = excluded.name_en,
-      name_zh = excluded.name_zh,
-      name_de = excluded.name_de,
-      name_ja = excluded.name_ja,
-      system_group = excluded.system_group,
-      icon_local = COALESCE(NULLIF(excluded.icon_local, ''), categories.icon_local),
-      sort_order = excluded.sort_order
-  `);
+  const upsertCategory = db.prepare(
+    preserveExistingText
+      ? `INSERT INTO categories (source_id, parent_id, slug, name_en, name_zh, name_de, name_ja, system_group, icon_local, sort_order)
+         VALUES (@source_id, @parent_id, @slug, @name_en, @name_zh, @name_de, @name_ja, @system_group, @icon_local, @sort_order)
+         ON CONFLICT(slug) DO UPDATE SET
+           icon_local = COALESCE(NULLIF(excluded.icon_local, ''), categories.icon_local)`
+      : `INSERT INTO categories (source_id, parent_id, slug, name_en, name_zh, name_de, name_ja, system_group, icon_local, sort_order)
+         VALUES (@source_id, @parent_id, @slug, @name_en, @name_zh, @name_de, @name_ja, @system_group, @icon_local, @sort_order)
+         ON CONFLICT(slug) DO UPDATE SET
+           source_id = excluded.source_id,
+           name_en = excluded.name_en,
+           name_zh = excluded.name_zh,
+           name_de = excluded.name_de,
+           name_ja = excluded.name_ja,
+           system_group = excluded.system_group,
+           icon_local = COALESCE(NULLIF(excluded.icon_local, ''), categories.icon_local),
+           sort_order = excluded.sort_order`
+  );
 
   const categoryRows: Array<{ id: number; slug: string }> = [];
   let catOrder = 1;
@@ -366,18 +373,18 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
       @image_local, @thumb_local, @icon_local, @recommended_skus_json, @sort_order
     )
     ON CONFLICT(slug) DO UPDATE SET
-      name_en = excluded.name_en,
-      name_zh = excluded.name_zh,
-      name_de = excluded.name_de,
-      name_ja = excluded.name_ja,
-      summary_en = excluded.summary_en,
-      summary_zh = excluded.summary_zh,
-      summary_de = excluded.summary_de,
-      summary_ja = excluded.summary_ja,
-      description_en = excluded.description_en,
-      description_zh = excluded.description_zh,
-      description_de = excluded.description_de,
-      description_ja = excluded.description_ja,
+      name_en = ${preserveExistingText ? 'industries.name_en' : 'excluded.name_en'},
+      name_zh = ${preserveExistingText ? 'industries.name_zh' : 'excluded.name_zh'},
+      name_de = ${preserveExistingText ? 'industries.name_de' : 'excluded.name_de'},
+      name_ja = ${preserveExistingText ? 'industries.name_ja' : 'excluded.name_ja'},
+      summary_en = ${preserveExistingText ? 'industries.summary_en' : 'excluded.summary_en'},
+      summary_zh = ${preserveExistingText ? 'industries.summary_zh' : 'excluded.summary_zh'},
+      summary_de = ${preserveExistingText ? 'industries.summary_de' : 'excluded.summary_de'},
+      summary_ja = ${preserveExistingText ? 'industries.summary_ja' : 'excluded.summary_ja'},
+      description_en = ${preserveExistingText ? 'industries.description_en' : 'excluded.description_en'},
+      description_zh = ${preserveExistingText ? 'industries.description_zh' : 'excluded.description_zh'},
+      description_de = ${preserveExistingText ? 'industries.description_de' : 'excluded.description_de'},
+      description_ja = ${preserveExistingText ? 'industries.description_ja' : 'excluded.description_ja'},
       image_local = COALESCE(NULLIF(excluded.image_local, ''), industries.image_local),
       thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), industries.thumb_local),
       icon_local = COALESCE(NULLIF(excluded.icon_local, ''), industries.icon_local),
@@ -449,18 +456,18 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
       @thumb_local, @publish_date
     )
     ON CONFLICT(slug) DO UPDATE SET
-      title_en = excluded.title_en,
-      title_zh = excluded.title_zh,
-      title_de = excluded.title_de,
-      title_ja = excluded.title_ja,
-      summary_en = excluded.summary_en,
-      summary_zh = excluded.summary_zh,
-      summary_de = excluded.summary_de,
-      summary_ja = excluded.summary_ja,
-      content_en = excluded.content_en,
-      content_zh = excluded.content_zh,
-      content_de = excluded.content_de,
-      content_ja = excluded.content_ja,
+      title_en = ${preserveExistingText ? 'news.title_en' : 'excluded.title_en'},
+      title_zh = ${preserveExistingText ? 'news.title_zh' : 'excluded.title_zh'},
+      title_de = ${preserveExistingText ? 'news.title_de' : 'excluded.title_de'},
+      title_ja = ${preserveExistingText ? 'news.title_ja' : 'excluded.title_ja'},
+      summary_en = ${preserveExistingText ? 'news.summary_en' : 'excluded.summary_en'},
+      summary_zh = ${preserveExistingText ? 'news.summary_zh' : 'excluded.summary_zh'},
+      summary_de = ${preserveExistingText ? 'news.summary_de' : 'excluded.summary_de'},
+      summary_ja = ${preserveExistingText ? 'news.summary_ja' : 'excluded.summary_ja'},
+      content_en = ${preserveExistingText ? 'news.content_en' : 'excluded.content_en'},
+      content_zh = ${preserveExistingText ? 'news.content_zh' : 'excluded.content_zh'},
+      content_de = ${preserveExistingText ? 'news.content_de' : 'excluded.content_de'},
+      content_ja = ${preserveExistingText ? 'news.content_ja' : 'excluded.content_ja'},
       thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), news.thumb_local),
       publish_date = excluded.publish_date
   `);
@@ -527,16 +534,16 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
       sku = excluded.sku,
       category_id = excluded.category_id,
       category_slug = excluded.category_slug,
-      name_en = excluded.name_en,
-      name_zh = excluded.name_zh,
-      name_de = excluded.name_de,
-      name_ja = excluded.name_ja,
-      summary_en = excluded.summary_en,
-      summary_zh = excluded.summary_zh,
-      summary_de = excluded.summary_de,
-      summary_ja = excluded.summary_ja,
-      features_json = excluded.features_json,
-      specs_json = excluded.specs_json,
+      name_en = ${preserveExistingText ? 'products.name_en' : 'excluded.name_en'},
+      name_zh = ${preserveExistingText ? 'products.name_zh' : 'excluded.name_zh'},
+      name_de = ${preserveExistingText ? 'products.name_de' : 'excluded.name_de'},
+      name_ja = ${preserveExistingText ? 'products.name_ja' : 'excluded.name_ja'},
+      summary_en = ${preserveExistingText ? 'products.summary_en' : 'excluded.summary_en'},
+      summary_zh = ${preserveExistingText ? 'products.summary_zh' : 'excluded.summary_zh'},
+      summary_de = ${preserveExistingText ? 'products.summary_de' : 'excluded.summary_de'},
+      summary_ja = ${preserveExistingText ? 'products.summary_ja' : 'excluded.summary_ja'},
+      features_json = ${preserveExistingText ? 'products.features_json' : 'excluded.features_json'},
+      specs_json = ${preserveExistingText ? 'products.specs_json' : 'excluded.specs_json'},
       protocols_json = excluded.protocols_json,
       ip_rating = excluded.ip_rating,
       thumb_local = COALESCE(NULLIF(excluded.thumb_local, ''), products.thumb_local),
@@ -782,6 +789,9 @@ export async function runCrawlSync(): Promise<CrawlSummary> {
   };
 
   upsertSettingEarly.run('last_crawl', JSON.stringify(summary));
+  if (!preserveExistingText) {
+    exportSeedSnapshot();
+  }
 
   return summary;
 }

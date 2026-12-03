@@ -173,10 +173,10 @@ export const UI_DICT: Record<LangCode, Record<string, string>> = {
     navIndustries: '行业应用',
     navAbout: '关于东莱尔',
     navNews: '新闻动态',
-    navContact: '联系询盘',
+    navContact: '联系咨询',
     navDownloads: '资料下载',
     navAdmin: '管理后台',
-    ctaQuote: '立即询盘',
+    ctaQuote: '立即咨询',
 
     heroEyebrow: 'ISO 9001 质量认证 · 十四年工业自动化联接研发制造经验',
     heroTitle: '面向全球智能制造的确定性总线 I/O 与电气联接系统',

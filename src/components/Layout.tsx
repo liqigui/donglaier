@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, FileText, Globe, Menu, X } from 'lucide-react';
 import { LANG_LABELS, UI_DICT, pickField } from '../i18n/translations';
 import { LangCode, SitePayload } from '../types';
 
@@ -24,6 +24,13 @@ interface LayoutProps {
   children: React.ReactNode;
 }
 
+const LANG_NATIVE_NAMES: Record<LangCode, string> = {
+  en: 'English',
+  zh: '简体中文',
+  de: 'Deutsch',
+  ja: '日本語',
+};
+
 export const Layout: React.FC<LayoutProps> = ({
   lang,
   onChangeLang,
@@ -34,9 +41,17 @@ export const Layout: React.FC<LayoutProps> = ({
   children,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
+  const [productsMenuOpen, setProductsMenuOpen] = useState(false);
+  const langRef = useRef<HTMLDivElement>(null);
+  const menuTimerRef = useRef<number | null>(null);
+
   const t = UI_DICT[lang];
   const logoLocal = site?.settings?.brand?.logoLocal;
   const contact = site?.settings?.contact;
+  const categories = site?.categories || [];
+  const busCategories = categories.filter((c) => c.system_group === 'bus_signal');
+  const elecCategories = categories.filter((c) => c.system_group === 'electrical');
 
   const navItems: Array<{ key: string; label: string; target: RoutePath; active: boolean }> = [
     { key: 'products', label: t.navProducts, target: { page: 'products' }, active: route.page === 'products' || route.page === 'product' },
@@ -46,65 +61,55 @@ export const Layout: React.FC<LayoutProps> = ({
     { key: 'contact', label: t.navContact, target: { page: 'contact' }, active: route.page === 'contact' },
   ];
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (langRef.current && !langRef.current.contains(e.target as Node)) {
+        setLangOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLangOpen(false);
+        setProductsMenuOpen(false);
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
   const handleNav = (r: RoutePath) => {
     setMobileOpen(false);
+    setProductsMenuOpen(false);
+    setLangOpen(false);
     navigate(r);
+  };
+
+  const openProductsMenu = () => {
+    if (menuTimerRef.current) window.clearTimeout(menuTimerRef.current);
+    setProductsMenuOpen(true);
+  };
+
+  const scheduleCloseProductsMenu = () => {
+    if (menuTimerRef.current) window.clearTimeout(menuTimerRef.current);
+    menuTimerRef.current = window.setTimeout(() => {
+      setProductsMenuOpen(false);
+    }, 140);
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* Non-sticky Global Language & Utility Strip */}
-      <div className="bg-[#0B1120] text-slate-300 border-b border-slate-800/80 text-xs">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 truncate">
-            <button
-              type="button"
-              onClick={() => handleNav({ page: 'downloads' })}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {t.navDownloads}
-            </button>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span className="hidden sm:inline text-slate-400 font-mono truncate">
-              {contact?.globalEmail || 'sales@donglaier-automation.com'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex items-center gap-0.5 bg-slate-900 border border-slate-800 rounded p-0.5" role="group" aria-label="Language switcher">
-              {(['en', 'zh', 'de', 'ja'] as LangCode[]).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onChangeLang(code)}
-                  className={`px-2 py-0.5 text-[11px] font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    lang === code
-                      ? 'bg-[#0284C7] text-white'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {LANG_LABELS[code]}
-                </button>
-              ))}
-            </div>
-            <span className="text-slate-700" aria-hidden="true">|</span>
-            <button
-              type="button"
-              onClick={() => handleNav({ page: 'admin' })}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                route.page === 'admin' ? 'text-[#38BDF8] font-medium' : 'text-slate-400'
-              }`}
-            >
-              {t.navAdmin}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Original Logo + English Full Name */}
+      {/* Unified International Industrial Top Bar (Single Row, 3-Zone Architecture) */}
+      <header
+        className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-t-[#0284C7] border-b border-slate-200"
+        onMouseLeave={scheduleCloseProductsMenu}
+      >
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Mark & Full Name */}
           <button
             type="button"
             onClick={() => handleNav({ page: 'home' })}
@@ -123,34 +128,87 @@ export const Layout: React.FC<LayoutProps> = ({
                 <path d="M9 10h7a6 6 0 0 1 0 12H9V10Z" stroke="currentColor" strokeWidth="2.5" />
               </svg>
             )}
-            <span className="font-display font-semibold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            <span className="font-display font-semibold text-base sm:text-[17px] tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               {t.brandFull}
             </span>
           </button>
 
-          {/* Zone 2: 5 Clean Single-Line Nav Links */}
+          {/* Zone 2: Clean Single-Line Navigation Links */}
           <nav className="hidden lg:flex items-center gap-7" aria-label="Primary Navigation">
-            {navItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => handleNav(item.target)}
-                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  item.active
-                    ? 'text-[#0284C7]'
-                    : 'text-slate-600 hover:text-slate-950'
-                }`}
-              >
-                {item.label}
-                {item.active && (
-                  <span className="absolute inset-x-0 -bottom-[19px] h-0.5 bg-[#0284C7]" />
-                )}
-              </button>
-            ))}
+            {navItems.map((item) => {
+              const isProducts = item.key === 'products';
+              return (
+                <div
+                  key={item.key}
+                  className="relative flex items-center"
+                  onMouseEnter={isProducts ? openProductsMenu : () => setProductsMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleNav(item.target)}
+                    aria-expanded={isProducts ? productsMenuOpen : undefined}
+                    className={`relative py-2 inline-flex items-center gap-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      item.active
+                        ? 'text-[#0284C7]'
+                        : 'text-slate-700 hover:text-slate-950'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {isProducts && (
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                          productsMenuOpen ? 'rotate-180 text-[#0284C7]' : ''
+                        }`}
+                      />
+                    )}
+                    {item.active && (
+                      <span className="absolute inset-x-0 -bottom-[16px] h-0.5 bg-[#0284C7]" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </nav>
 
-          {/* Zone 3: Single Primary Action + Mobile Menu Trigger */}
+          {/* Zone 3: Compact Language Dropdown + Primary CTA */}
           <div className="flex items-center gap-3 shrink-0">
+            <div ref={langRef} className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setLangOpen((prev) => !prev)}
+                aria-expanded={langOpen}
+                aria-label="Select Language"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-950 border border-slate-200 hover:border-slate-300 rounded-md bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-slate-500" />
+                <span>{LANG_LABELS[lang]}</span>
+                <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform duration-150 ${langOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {langOpen && (
+                <div className="absolute right-0 mt-2 w-40 bg-white border border-slate-200 rounded-lg shadow-lg py-1 z-50">
+                  {(['en', 'zh', 'de', 'ja'] as LangCode[]).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        onChangeLang(code);
+                        setLangOpen(false);
+                      }}
+                      className={`w-full px-3.5 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                        lang === code
+                          ? 'bg-sky-50 text-[#0284C7] font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{LANG_NATIVE_NAMES[code]}</span>
+                      <span className="font-mono text-[11px] text-slate-400">{LANG_LABELS[code]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => onOpenRfq()}
@@ -158,6 +216,7 @@ export const Layout: React.FC<LayoutProps> = ({
             >
               {t.ctaQuote}
             </button>
+
             <button
               type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
@@ -169,29 +228,142 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </div>
 
+        {/* Desktop Industrial Products Mega-Menu */}
+        {productsMenuOpen && categories.length > 0 && (
+          <div
+            onMouseEnter={openProductsMenu}
+            onMouseLeave={scheduleCloseProductsMenu}
+            className="hidden lg:block absolute inset-x-0 top-full bg-white border-b border-slate-200 shadow-lg z-40"
+          >
+            <div className="max-w-[1280px] mx-auto px-6 py-7">
+              <div className="grid grid-cols-12 gap-8">
+                {/* Architecture 01: Bus Signal I/O */}
+                <div className="col-span-7 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <span className="text-xs font-semibold text-slate-900">{t.sysBusTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleNav({ page: 'products', system: 'bus_signal' })}
+                      className="text-xs font-medium text-[#0284C7] hover:text-[#0369A1] cursor-pointer"
+                    >
+                      {t.viewCategory}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
+                    {busCategories.map((cat) => (
+                      <button
+                        key={cat.slug}
+                        type="button"
+                        onClick={() => handleNav({ page: 'products', category: cat.slug })}
+                        className="flex items-center justify-between py-1.5 text-left text-xs text-slate-700 hover:text-[#0284C7] transition-colors cursor-pointer"
+                      >
+                        <span className="truncate pr-2">{pickField(cat, 'name', lang)}</span>
+                        <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                          {cat.product_count || 0}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Architecture 02: Electrical Connectivity */}
+                <div className="col-span-5 space-y-3 pl-2">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <span className="text-xs font-semibold text-slate-900">{t.sysElecTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleNav({ page: 'products', system: 'electrical' })}
+                      className="text-xs font-medium text-[#0284C7] hover:text-[#0369A1] cursor-pointer"
+                    >
+                      {t.viewCategory}
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {elecCategories.map((cat) => (
+                      <button
+                        key={cat.slug}
+                        type="button"
+                        onClick={() => handleNav({ page: 'products', category: cat.slug })}
+                        className="w-full flex items-center justify-between py-1.5 text-left text-xs text-slate-700 hover:text-[#0284C7] transition-colors cursor-pointer"
+                      >
+                        <span className="truncate pr-2">{pickField(cat, 'name', lang)}</span>
+                        <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                          {cat.product_count || 0}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Mega-menu bottom action bar */}
+              <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => handleNav({ page: 'downloads' })}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 hover:text-[#0284C7] transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{t.downloadsTitle}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNav({ page: 'products' })}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284C7] hover:text-[#0369A1] cursor-pointer"
+                >
+                  <span>{t.viewAllProducts}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Mobile Drawer */}
         {mobileOpen && (
-          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-1">
-            {navItems.map((item) => (
+          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-2">
+            <div className="space-y-1">
+              {navItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handleNav(item.target)}
+                  className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-md cursor-pointer ${
+                    item.active ? 'bg-sky-50 text-[#0284C7]' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
               <button
-                key={item.key}
                 type="button"
-                onClick={() => handleNav(item.target)}
+                onClick={() => handleNav({ page: 'downloads' })}
                 className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-md cursor-pointer ${
-                  item.active ? 'bg-sky-50 text-[#0284C7]' : 'text-slate-700 hover:bg-slate-50'
+                  route.page === 'downloads' ? 'bg-sky-50 text-[#0284C7]' : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                {item.label}
+                {t.navDownloads}
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => handleNav({ page: 'downloads' })}
-              className="block w-full text-left px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-md cursor-pointer"
-            >
-              {t.navDownloads}
-            </button>
-            <div className="pt-2">
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
+              {(['en', 'zh', 'de', 'ja'] as LangCode[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => onChangeLang(code)}
+                  className={`flex-1 py-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                    lang === code
+                      ? 'bg-[#0B1120] text-white border-[#0B1120]'
+                      : 'bg-white text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {LANG_LABELS[code]}
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -272,9 +444,6 @@ export const Layout: React.FC<LayoutProps> = ({
               </button>
               <button type="button" onClick={() => handleNav({ page: 'contact' })} className="text-left hover:text-white transition-colors cursor-pointer">
                 {t.navContact}
-              </button>
-              <button type="button" onClick={() => handleNav({ page: 'admin' })} className="text-left hover:text-white transition-colors cursor-pointer">
-                {t.navAdmin}
               </button>
             </div>
             <div className="pt-4">
